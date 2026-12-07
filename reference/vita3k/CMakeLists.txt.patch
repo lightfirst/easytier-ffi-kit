@@ -1,0 +1,87 @@
+commit 4569dcff704b90fc9d3c0295a17dc8e85b9a82ec
+Author: Z User <z@container>
+Date:   Fri Dec 4 05:12:35 2026 +0000
+
+    ss-delta: online Ad Hoc Play through EasyTier (no TUN)
+    
+    - net/online: EasyTier FFI wrapper, instance lifecycle and a loopback bridge
+      that keeps the guest's P2P sockets as real host UDP sockets and forwards
+      each datagram to an EasyTier data-plane UDP socket in no-tun mode
+    - P2PSocket: bind/send/recv/getsockname over the bridge in online mode
+    - net_utils: an online address provider so SceNetCtl reports the virtual IP
+    - ss-delta: network = online, room_code, easytier_peers, easytier_ipv4
+    - Android: the online settings stay in its menu, the FFI is also looked up in
+      the game's own library folder, and add_game copies it into bin/, where the
+      APK's jniLibs step takes it
+    - host tests for the FFI wrapper, VIP/peer parsing and the bridge loop
+    
+    - add_game: link net into the game targets as well: the game calls the
+      online bridge directly, and on Android nothing else pulls the library in
+
+diff --git a/vita3k/CMakeLists.txt b/vita3k/CMakeLists.txt
+index a847f5c..110b8d3 100644
+--- a/vita3k/CMakeLists.txt
++++ b/vita3k/CMakeLists.txt
+@@ -6,6 +6,39 @@ set(VITA3K_APP_VER_MID 2)
+ set(VITA3K_APP_VER_LO 1)
+ set(VITA3K_APP_VERSION "v${VITA3K_APP_VER_HI}.${VITA3K_APP_VER_MID}.${VITA3K_APP_VER_LO}")
+ 
++# ss-delta online play: a prebuilt EasyTier easytier-ffi to copy next to the game
++set(EASYTIER_FFI_DIR "" CACHE PATH "Directory with easytier_ffi.dll / libeasytier_ffi.so / libeasytier_ffi.dylib")
++
++# ss-delta online play: EasyTier's FFI is loaded at run time, so the build only copies a prebuilt
++# one next to the game. On the desktop that is next to the executable; on Android into bin/, beside
++# lib<game>.so, which is where the APK's Gradle project takes its jniLibs from (ss-delta
++# docs/09-android.md). tools/build-easytier-ffi.py --android writes <output>/<abi>/libeasytier_ffi.so,
++# so a per-ABI folder is accepted too, and wins over a library in EASYTIER_FFI_DIR itself.
++function(easytier_copy_ffi target)
++	if(NOT EASYTIER_FFI_DIR)
++		return()
++	endif()
++	set(_easytier_ffi "")
++	foreach(_candidate
++			"${EASYTIER_FFI_DIR}/easytier_ffi.dll"
++			"${EASYTIER_FFI_DIR}/libeasytier_ffi.dylib"
++			"${EASYTIER_FFI_DIR}/libeasytier_ffi.so")
++		if(EXISTS "${_candidate}")
++			set(_easytier_ffi "${_candidate}")
++			break()
++		endif()
++	endforeach()
++	if(ANDROID AND EXISTS "${EASYTIER_FFI_DIR}/${ANDROID_ABI}/libeasytier_ffi.so")
++		set(_easytier_ffi "${EASYTIER_FFI_DIR}/${ANDROID_ABI}/libeasytier_ffi.so")
++	endif()
++	if(NOT _easytier_ffi)
++		message(WARNING "EASYTIER_FFI_DIR is set but contains no easytier_ffi library")
++		return()
++	endif()
++	add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different
++		"${_easytier_ffi}" "$<TARGET_FILE_DIR:${target}>")
++endfunction()
++
+ execute_process(
+ 	COMMAND git rev-list HEAD --count
+ 	WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+@@ -528,6 +561,9 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR ANDROID)
+ 					set_target_properties(${hook} PROPERTIES LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+ 				endif()
+ 			endforeach()
++			target_link_libraries(${target} PRIVATE net)
++			# ss-delta online play: libeasytier_ffi.so beside the game's library, for the APK's jniLibs
++			easytier_copy_ffi(${target})
+ 			return()
+ 		endif()
+ 		if(WIN32)
+@@ -550,8 +586,11 @@ if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux" OR APPLE OR ANDROID)
+ 					"${CMAKE_CURRENT_SOURCE_DIR}/games/${target}/${target}.ico" "$<TARGET_FILE_DIR:${target}>")
+ 			endif()
+ 		endif()
+-		target_link_libraries(${target} PRIVATE game-frontend)
++		target_link_libraries(${target} PRIVATE game-frontend net)
+ 		set_target_properties(${target} PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
++		# ss-delta online play: EasyTier's FFI is loaded at run time. When the build
++		# is given a prebuilt easytier-ffi, put it next to the executable.
++		easytier_copy_ffi(${target})
+ 		if(VITA3K_GAMES_ONLY)
+ 			# what Vita3K's own build would have put next to the executables, copied once for every game:
+ 			# the games share their folder, and copies of the same directories from each game's

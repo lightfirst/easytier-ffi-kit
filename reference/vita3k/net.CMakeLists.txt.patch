@@ -1,0 +1,47 @@
+commit 4569dcff704b90fc9d3c0295a17dc8e85b9a82ec
+Author: Z User <z@container>
+Date:   Fri Dec 4 05:12:35 2026 +0000
+
+    ss-delta: online Ad Hoc Play through EasyTier (no TUN)
+    
+    - net/online: EasyTier FFI wrapper, instance lifecycle and a loopback bridge
+      that keeps the guest's P2P sockets as real host UDP sockets and forwards
+      each datagram to an EasyTier data-plane UDP socket in no-tun mode
+    - P2PSocket: bind/send/recv/getsockname over the bridge in online mode
+    - net_utils: an online address provider so SceNetCtl reports the virtual IP
+    - ss-delta: network = online, room_code, easytier_peers, easytier_ipv4
+    - Android: the online settings stay in its menu, the FFI is also looked up in
+      the game's own library folder, and add_game copies it into bin/, where the
+      APK's jniLibs step takes it
+    - host tests for the FFI wrapper, VIP/peer parsing and the bridge loop
+    
+    - add_game: link net into the game targets as well: the game calls the
+      online bridge directly, and on Android nothing else pulls the library in
+
+diff --git a/vita3k/net/CMakeLists.txt b/vita3k/net/CMakeLists.txt
+index c79a61a..b91f1e8 100644
+--- a/vita3k/net/CMakeLists.txt
++++ b/vita3k/net/CMakeLists.txt
+@@ -6,14 +6,22 @@ add_library(
+     include/net/state.h
+     include/net/types.h
+     include/net/socket.h
++    include/net/online/et_dataplane.h
++    include/net/online/easytier_net.h
++    include/net/online/online.h
+     src/net.cpp
+     src/epoll.cpp
+     src/posixsocket.cpp
+     src/p2psocket.cpp
++    src/online/et_dataplane.cpp
++    src/online/easytier_net.cpp
++    src/online/online.cpp
+ )
+ 
+ target_include_directories(net PUBLIC include)
+ target_link_libraries(net PUBLIC emuenv mem np)
+ if (WIN32)
+     target_link_libraries(net PRIVATE winsock)
++else()
++    target_link_libraries(net PRIVATE ${CMAKE_DL_LIBS})
+ endif()

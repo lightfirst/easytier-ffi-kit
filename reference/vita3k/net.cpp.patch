@@ -1,0 +1,44 @@
+commit 4569dcff704b90fc9d3c0295a17dc8e85b9a82ec
+Author: Z User <z@container>
+Date:   Fri Dec 4 05:12:35 2026 +0000
+
+    ss-delta: online Ad Hoc Play through EasyTier (no TUN)
+    
+    - net/online: EasyTier FFI wrapper, instance lifecycle and a loopback bridge
+      that keeps the guest's P2P sockets as real host UDP sockets and forwards
+      each datagram to an EasyTier data-plane UDP socket in no-tun mode
+    - P2PSocket: bind/send/recv/getsockname over the bridge in online mode
+    - net_utils: an online address provider so SceNetCtl reports the virtual IP
+    - ss-delta: network = online, room_code, easytier_peers, easytier_ipv4
+    - Android: the online settings stay in its menu, the FFI is also looked up in
+      the game's own library folder, and add_game copies it into bin/, where the
+      APK's jniLibs step takes it
+    - host tests for the FFI wrapper, VIP/peer parsing and the bridge loop
+    
+    - add_game: link net into the game targets as well: the game calls the
+      online bridge directly, and on Android nothing else pulls the library in
+
+diff --git a/vita3k/net/src/net.cpp b/vita3k/net/src/net.cpp
+index bdc6d25..59163ee 100644
+--- a/vita3k/net/src/net.cpp
++++ b/vita3k/net/src/net.cpp
+@@ -16,6 +16,7 @@
+ // 51 Franklin Street, Fifth Floor, Boston, MA 02110-1301 USA.
+ 
+ #include <net/state.h>
++#include <net/online/online.h>
+ 
+ #ifdef _WIN32
+ #include <WinSock2.h>
+@@ -33,6 +34,11 @@ void NetState::deinit() {
+     socks.clear();
+     epolls.clear();
+ 
++    // ss-delta: stop the EasyTier bridge after the guest sockets are closed, so
++    // their overlay sockets are released before the FFI is unloaded. Before
++    // WSACleanup: the bridge's loopback socket is a Winsock socket too.
++    net::online::stop();
++
+ #ifdef _WIN32
+     if (inited)
+         WSACleanup();
